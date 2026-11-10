@@ -7,6 +7,8 @@ import type { AttachmentType, ChatMessage } from "@/services/wavechat";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const FILE_TYPES = "image/jpeg,image/png,image/webp,image/heic,application/pdf";
+/** Loudness (RMS) below which a whole recording counts as silent; a muted microphone gives about 0, a quiet room about 0.003 and up */
+const SILENCE = 0.002;
 
 interface ChatComposerProps {
   replyingTo: ChatMessage | null;
@@ -26,11 +28,51 @@ export const ChatComposer = ({ replyingTo, onCancelReply, sending, onSendText, o
   const recorderRef = useRef<MediaRecorder | null>(null);
   const typingTimer = useRef<number | undefined>(undefined);
   const secondsRef = useRef(0);
+  // Live microphone level while recording, and the loudest moment, so a silent microphone is caught before sending
+  const [level, setLevel] = useState(0);
+  const peakRef = useRef(0);
+  const stopMeterRef = useRef<() => void>(() => {});
 
   useEffect(() => () => {
     window.clearTimeout(typingTimer.current);
+    stopMeterRef.current();
     recorderRef.current?.stream.getTracks().forEach((track) => track.stop());
   }, []);
+
+  const startMeter = (stream: MediaStream) => {
+    // Stays 1 (counts as sound) unless the meter really listens, so a meter the browser keeps paused never blocks a note
+    peakRef.current = 1;
+    try {
+      const context = new AudioContext();
+      void context.resume();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      let listening = false;
+      const timer = window.setInterval(() => {
+        if (context.state !== "running") return;
+        if (!listening) {
+          listening = true;
+          peakRef.current = 0;
+        }
+        analyser.getFloatTimeDomainData(samples);
+        let sum = 0;
+        for (const sample of samples) sum += sample * sample;
+        const rms = Math.sqrt(sum / samples.length);
+        peakRef.current = Math.max(peakRef.current, rms);
+        setLevel(Math.min(1, rms * 8));
+      }, 100);
+      stopMeterRef.current = () => {
+        window.clearInterval(timer);
+        void context.close();
+        setLevel(0);
+      };
+    } catch {
+      // Without a meter the note is still recorded; it just can't be checked for silence
+      stopMeterRef.current = () => {};
+    }
+  };
 
   useEffect(() => {
     if (!recording) return;
@@ -76,13 +118,23 @@ export const ChatComposer = ({ replyingTo, onCancelReply, sending, onSendText, o
       const chunks: Blob[] = [];
       recorder.ondataavailable = (event) => chunks.push(event.data);
       recorder.onstop = () => {
+        stopMeterRef.current();
         stream.getTracks().forEach((track) => track.stop());
+        // A muted or wrong microphone records silence; say so instead of sending an empty note
+        if (peakRef.current < SILENCE) {
+          toast.error("No sound was picked up, so the voice note wasn't sent.", {
+            description: "Check your microphone is on, not muted, and chosen as the input in your computer's sound settings.",
+            duration: 10000,
+          });
+          return;
+        }
         const type = (recorder.mimeType || "audio/webm").split(";")[0];
         const blob = new Blob(chunks, { type });
         const extension = type.split("/")[1] ?? "webm";
         if (blob.size > 0 && blob.size <= MAX_BYTES) onSendFile(blob, "voice", `voice-note.${extension}`, secondsRef.current);
         else if (blob.size > MAX_BYTES) toast.error("That voice note is too long.");
       };
+      startMeter(stream);
       recorderRef.current = recorder;
       secondsRef.current = 0;
       setSeconds(0);
@@ -135,6 +187,9 @@ export const ChatComposer = ({ replyingTo, onCancelReply, sending, onSendText, o
           <p className="flex flex-1 items-center gap-2 text-sm font-medium text-destructive" aria-live="polite">
             <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-destructive" />
             Recording {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
+            <span className="h-1.5 w-20 overflow-hidden rounded-full bg-muted" title="Microphone level" aria-hidden="true">
+              <span className="block h-full rounded-full bg-destructive transition-[width] duration-100" style={{ width: `${Math.round(level * 100)}%` }} />
+            </span>
           </p>
         ) : (
           <Input value={text} onChange={(event) => onChange(event.target.value)} placeholder="Type a message" maxLength={2000} aria-label="Message" />
