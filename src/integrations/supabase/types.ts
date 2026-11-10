@@ -1186,6 +1186,22 @@ export type Database = {
           last_sealed_at: string | null
         }[]
       }
+      get_seller_trust: {
+        Args: { _seller_ids: string[] }
+        Returns: {
+          seller_id: string
+          member_since: string | null
+          verified_dealer: boolean
+          phone_verified: boolean | null
+          enquiries: number
+          replied_within_day: number
+          median_reply_minutes: number | null
+          confirmed_sales: number
+          cycles_sealed: number | null
+          clean_cycles: number | null
+          upheld_reports: number
+        }[]
+      }
       refresh_my_conscience: {
         Args: Record<PropertyKey, never>
         Returns: undefined

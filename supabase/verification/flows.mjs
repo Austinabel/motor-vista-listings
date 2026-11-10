@@ -321,6 +321,37 @@ await as(admin, () => q("UPDATE platform_features SET mode='preview' WHERE featu
 ok("switched off, Claude is never called", (await gate(stranger)) === "off");
 await as(admin, () => q("UPDATE platform_features SET mode='motorcars' WHERE feature='argus'"));
 
+// Seller trust record: facts counted from chats, receipts and Conscience, readable by anyone
+{
+  const trust = async (ids, user = null) => as(user, () => q("SELECT * FROM get_seller_trust($1::uuid[])", [ids]));
+  // Two older enquiries to the seller: one answered after 2 hours, one never answered
+  const old = async (buyerId, askedHoursAgo, answeredAfterHours) => {
+    const c = (await q("INSERT INTO conversations (listing_id,buyer_id,seller_id) VALUES ($1,$2,$3) RETURNING id", [car.id, buyerId, seller]))[0].id;
+    await q("INSERT INTO messages (conversation_id,sender_id,content,created_at) VALUES ($1,$2,'Is it available?', now() - make_interval(hours => $3))", [c, buyerId, askedHoursAgo]);
+    if (answeredAfterHours !== null) await q("INSERT INTO messages (conversation_id,sender_id,content,created_at) VALUES ($1,$2,'Yes', now() - make_interval(hours => $3))", [c, seller, askedHoursAgo - answeredAfterHours]);
+  };
+  await step("two older enquiries are recorded", async () => { await old(stranger, 72, 2); await old(admin, 48, null); });
+  const rec = (await trust([seller]))[0];
+  console.log("trust", JSON.stringify(rec));
+  ok("anyone signed out can read a seller's record", !!rec);
+  ok("enquiries under a day old don't count yet", rec.enquiries === 2, rec.enquiries);
+  ok("one of two answered within a day", rec.replied_within_day === 1);
+  ok("typical reply time is the answered one's", rec.median_reply_minutes === 120, rec.median_reply_minutes);
+  const receipts = Number((await q("SELECT count(*) n FROM sale_receipts WHERE seller_id=$1 AND kind='final' AND buyer_confirmed_at IS NOT NULL", [seller]))[0].n);
+  ok("confirmed sales match the receipts", rec.confirmed_sales === receipts, `${rec.confirmed_sales} vs ${receipts}`);
+  ok("cycles are counted while Conscience is on", rec.cycles_sealed !== null && rec.clean_cycles <= rec.cycles_sealed);
+  ok("upheld reports are counted", rec.upheld_reports === Number((await q("SELECT count(*) n FROM conscience_findings WHERE seller_id=$1 AND kind='availability_lie' AND status='upheld'", [seller]))[0].n));
+  ok("phone verification shows while MID is on", typeof rec.phone_verified === "boolean");
+  ok("a made-up id gets no record", (await trust(["99999999-9999-9999-9999-999999999999"])).length === 0);
+  ok("one call returns several sellers", (await trust([seller, buyer, seller], buyer)).length === 2);
+  ok("at most 50 sellers per call", (await trust([...Array(49).fill("99999999-9999-9999-9999-999999999999"), stranger, seller])).length === 1);
+  await as(admin, () => q("UPDATE platform_features SET mode='preview' WHERE feature IN ('conscience','mid')"));
+  const quiet = (await trust([seller]))[0];
+  ok("with Conscience and MID off, their facts are left out", quiet.cycles_sealed === null && quiet.phone_verified === null);
+  await as(admin, () => q("UPDATE platform_features SET mode='motorcars' WHERE feature IN ('conscience','mid')"));
+  ok("the record reveals no messages or buyers", !Object.keys(rec).some((k) => /content|buyer|message|phone$/.test(k)), Object.keys(rec).join());
+}
+
 // ── Cleanup file test (supabase/live): runs last, as it deletes the test buyer ──
 {
   const finder = readFileSync("supabase/live/01_find_test_data.sql", "utf8");
