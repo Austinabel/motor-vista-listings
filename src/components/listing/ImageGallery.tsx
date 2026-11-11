@@ -6,7 +6,7 @@ import type { ListingImage, ListingVideo } from "@/services/listings";
 interface ImageGalleryProps {
   images: ListingImage[];
   title: string;
-  /** Shown as the second slide, right after the primary photo */
+  /** Shown right after the primary photo, or on its own for a video listing */
   video?: ListingVideo | null;
 }
 
@@ -19,7 +19,10 @@ export const ImageGallery = ({ images, title, video }: ImageGalleryProps) => {
   const [index, setIndex] = useState(0);
   const [fullscreen, setFullscreen] = useState(false);
 
-  const photos: Slide[] = images.map((image) => ({ kind: "photo", id: image.id, url: image.url }));
+  // A video listing's cover picture is stored as its photo for search results; here the video itself shows
+  const photos: Slide[] = images
+    .filter((image) => !video || image.url !== video.posterUrl)
+    .map((image) => ({ kind: "photo", id: image.id, url: image.url }));
   const slides: Slide[] = video
     ? [...photos.slice(0, 1), { kind: "video", id: "video", url: video.url, posterUrl: video.posterUrl }, ...photos.slice(1)]
     : photos;

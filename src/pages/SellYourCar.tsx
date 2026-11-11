@@ -21,7 +21,7 @@ import { normaliseVin } from "@/lib/inventory";
 import { vinError } from "@/services/inventory";
 
 import { usePageMeta } from "@/hooks/usePageMeta";
-import { MediaPicker, type PickedPhoto, type PickedVideo } from "@/components/listing/MediaPicker";
+import { MediaPicker, type MediaKind, type PickedPhoto, type PickedVideo } from "@/components/listing/MediaPicker";
 import { MAX_LISTING_PHOTOS } from "@/lib/media";
 const SellYourCar = () => {
   usePageMeta({ title: "Sell your car", description: "List your car on Motorcars with photos and your price. Buyers contact you directly." });
@@ -38,6 +38,8 @@ const SellYourCar = () => {
   const [photos, setPhotos] = useState<PickedPhoto[]>([]);
   const [video, setVideo] = useState<PickedVideo | null>(null);
   const [mediaBusy, setMediaBusy] = useState(false);
+  // A listing shows either photos or a video; the seller must choose one and add it
+  const [mediaKind, setMediaKind] = useState<MediaKind | null>(null);
   const [step, setStep] = useState<'form' | 'payment' | 'success'>('form');
   const [newListing, setNewListing] = useState<any>(null);
   const [listingPlansEnabled, setListingPlansEnabled] = useState(false);
@@ -143,7 +145,7 @@ const SellYourCar = () => {
       price: "Free",
       duration: "30 days",
       listingPrice: 0,
-      features: ["Listed in search for 30 days","Up to 30 photos and a 1-minute video","Buyers contact you directly"],
+      features: ["Listed in search for 30 days","Up to 30 photos or a 1-minute video","Buyers contact you directly"],
       icon: Car,
       color: "bg-muted border-border"
     },
@@ -153,7 +155,7 @@ const SellYourCar = () => {
       price: "₦7,500",
       duration: "60 days",
       listingPrice: 7500,
-      features: ["Listed for 60 days","Up to 30 photos and a 1-minute video","Priority email support"],
+      features: ["Listed for 60 days","Up to 30 photos or a 1-minute video","Priority email support"],
       icon: Star,
       color: "bg-accent/60 border-primary/30"
     },
@@ -163,7 +165,7 @@ const SellYourCar = () => {
       price: "₦35,000",
       duration: "90 days",
       listingPrice: 35000,
-      features: ["Listed for 90 days","Up to 30 photos and a 1-minute video","Featured badge","Eligible for homepage featured placement","Priority email support"],
+      features: ["Listed for 90 days","Up to 30 photos or a 1-minute video","Featured badge","Eligible for homepage featured placement","Priority email support"],
       icon: Crown,
       color: "bg-accent/50 border-gold/50"
     }
@@ -254,7 +256,7 @@ const SellYourCar = () => {
 
   /** Uploads the watermarked video and its cover picture before the listing is saved. */
   const uploadVideo = async (userId: string) => {
-    if (!video) return null;
+    if (mediaKind !== "video" || !video) return null;
     const id = crypto.randomUUID();
     const extension = video.blob.type.includes("mp4") ? "mp4" : "webm";
     const videoPath = `${userId}/videos/${id}.${extension}`;
@@ -265,7 +267,6 @@ const SellYourCar = () => {
     ]);
     if (videoUpload.error) {
       console.error("Video upload failed:", videoUpload.error);
-      toast.error("The video couldn't be uploaded, so the listing was saved without it.");
       return null;
     }
     return {
@@ -312,6 +313,22 @@ const SellYourCar = () => {
         return;
       }
 
+      if (!mediaKind) {
+        toast.error("Choose whether to show this car with photos or with a video.");
+        setLoading(false);
+        return;
+      }
+      if (mediaKind === "photos" && photos.length === 0) {
+        toast.error("Add at least one photo of the car.");
+        setLoading(false);
+        return;
+      }
+      if (mediaKind === "video" && !video) {
+        toast.error("Add a video of the car, up to 1 minute.");
+        setLoading(false);
+        return;
+      }
+
       // Compose location if not manually set
       const location = `${formData.area}, ${formData.state}`;
 
@@ -335,6 +352,11 @@ const SellYourCar = () => {
 
       // 1) The video goes up first, so the listing is saved with it
       const videoFields = await uploadVideo(user.id);
+      if (mediaKind === "video" && !videoFields) {
+        toast.error("The video couldn't be uploaded. Check your connection and try again.");
+        setLoading(false);
+        return;
+      }
 
       // 2) Insert the car listing WITHOUT photos (we need listing.id for file paths)
       const listingRow = {
@@ -360,10 +382,11 @@ const SellYourCar = () => {
       };
       const insertListing = (row: typeof listingRow & Partial<NonNullable<typeof videoFields>>) =>
         supabase.from('car_listings').insert(row).select().single();
-      let { data: createdListing, error: listingError } = await insertListing({ ...listingRow, ...(videoFields ?? {}) });
+      const { data: createdListing, error: listingError } = await insertListing({ ...listingRow, ...(videoFields ?? {}) });
       if (videoFields && missingColumn(listingError)) {
-        toast.error("Videos can't be saved until the site's database update is applied, so the listing was saved without it.");
-        ({ data: createdListing, error: listingError } = await insertListing(listingRow));
+        toast.error("Video listings aren't switched on yet. Choose photos for now.");
+        setLoading(false);
+        return;
       }
 
       if (listingError || !createdListing) {
@@ -374,8 +397,10 @@ const SellYourCar = () => {
       }
 
       // 3) Upload the photos and save them in the seller's order; the first is the primary photo
-      if (photos.length > 0) {
-        const uploadedUrls = await uploadPhotos(createdListing.id, user.id);
+      // A video listing keeps the video's cover picture as its photo, so search results show the car
+      const coverOnly = mediaKind === "video" && videoFields?.video_poster_url ? [videoFields.video_poster_url] : [];
+      if (mediaKind === "photos" || coverOnly.length > 0) {
+        const uploadedUrls = mediaKind === "photos" ? await uploadPhotos(createdListing.id, user.id) : coverOnly;
 
         if (uploadedUrls.length > 0) {
           const imageRecords = uploadedUrls.map((url, index) => ({
@@ -754,8 +779,10 @@ const SellYourCar = () => {
                   </div>
 
                   <div>
-                    <Label className="mb-2 block text-base">Photos and video</Label>
+                    <Label className="mb-2 block text-base">Photos or video *</Label>
                     <MediaPicker
+                      kind={mediaKind}
+                      onKindChange={setMediaKind}
                       photos={photos}
                       onPhotosChange={setPhotos}
                       video={video}

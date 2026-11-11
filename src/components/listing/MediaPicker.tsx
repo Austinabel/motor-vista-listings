@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Star, Video, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Images, ImagePlus, Loader2, Star, Video, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { moveItem } from "@/lib/media";
@@ -14,6 +14,9 @@ export interface PickedPhoto {
   preview: string;
 }
 
+/** A listing shows either photos or a video, never both. */
+export type MediaKind = "photos" | "video";
+
 export interface PickedVideo {
   blob: Blob;
   poster: Blob;
@@ -23,6 +26,9 @@ export interface PickedVideo {
 }
 
 interface MediaPickerProps {
+  /** null until the seller chooses */
+  kind: MediaKind | null;
+  onKindChange: (kind: MediaKind) => void;
   photos: PickedPhoto[];
   onPhotosChange: (photos: PickedPhoto[]) => void;
   video: PickedVideo | null;
@@ -38,7 +44,7 @@ const MAX_VIDEO_UPLOAD = 45 * 1024 * 1024;
  * Photos and a walk-around video for a listing. Everything is watermarked on the device as it's added.
  * The first photo is always the primary one; sellers reorder by dragging, by the arrows, or by the star.
  */
-export const MediaPicker = ({ photos, onPhotosChange, video, onVideoChange, onBusyChange, maxPhotos }: MediaPickerProps) => {
+export const MediaPicker = ({ kind, onKindChange, photos, onPhotosChange, video, onVideoChange, onBusyChange, maxPhotos }: MediaPickerProps) => {
   const photoInput = useRef<HTMLInputElement>(null);
   const videoInput = useRef<HTMLInputElement>(null);
   const [preparing, setPreparing] = useState<{ done: number; total: number } | null>(null);
@@ -140,9 +146,39 @@ export const MediaPicker = ({ photos, onPhotosChange, video, onVideoChange, onBu
     setDragFrom(null);
   };
 
+  const busy = videoProgress !== null || preparing !== null;
+  const choice = (value: MediaKind, Icon: typeof Images, title: string, detail: string) => {
+    const chosen = kind === value;
+    return (
+      <label
+        className={`flex cursor-pointer items-center gap-3 rounded-xl border-2 p-4 transition ${
+          chosen ? "border-lime-500 bg-lime-50 dark:bg-lime-950/30" : "border-border hover:bg-muted/50"
+        } ${busy ? "pointer-events-none opacity-60" : ""}`}
+      >
+        <input type="radio" name="listing-media" value={value} checked={chosen} disabled={busy} onChange={() => onKindChange(value)} className="sr-only" />
+        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${chosen ? "bg-lime-500 text-lime-950" : "bg-muted text-muted-foreground"}`}>
+          <Icon className="h-5 w-5" />
+        </span>
+        <span>
+          <span className="block font-semibold">{title}</span>
+          <span className="block text-sm text-muted-foreground">{detail}</span>
+        </span>
+      </label>
+    );
+  };
+
   return (
     <div className="space-y-6">
+      <fieldset>
+        <legend className="mb-2 text-sm text-muted-foreground">Show buyers this car with photos or with a video. Choose one.</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {choice("photos", Images, "Photos", `Up to ${maxPhotos} photos`)}
+          {choice("video", Video, "Video", "One video, up to 1 minute")}
+        </div>
+      </fieldset>
+
       {/* Photos */}
+      {kind === "photos" && (
       <div>
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
@@ -224,9 +260,12 @@ export const MediaPicker = ({ photos, onPhotosChange, video, onVideoChange, onBu
         )}
       </div>
 
+      )}
+
       {/* Video */}
+      {kind === "video" && (
       <div>
-        <p className="font-medium">Walk-around video <span className="text-sm font-normal text-muted-foreground">(optional, up to 1 minute)</span></p>
+        <p className="font-medium">Walk-around video <span className="text-sm font-normal text-muted-foreground">(up to 1 minute)</span></p>
         <p className="text-sm text-muted-foreground">Walk around the car, then show the inside, the dashboard with the engine running, and the mileage.</p>
         <input
           ref={videoInput}
@@ -278,6 +317,7 @@ export const MediaPicker = ({ photos, onPhotosChange, video, onVideoChange, onBu
           </div>
         )}
       </div>
+      )}
     </div>
   );
 };
