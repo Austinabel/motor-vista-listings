@@ -48,6 +48,7 @@ export type Database = {
           image_url: string
           is_primary: boolean | null
           listing_id: string
+          position: number | null
         }
         Insert: {
           created_at?: string
@@ -55,6 +56,7 @@ export type Database = {
           image_url: string
           is_primary?: boolean | null
           listing_id: string
+          position?: number | null
         }
         Update: {
           created_at?: string
@@ -62,6 +64,7 @@ export type Database = {
           image_url?: string
           is_primary?: boolean | null
           listing_id?: string
+          position?: number | null
         }
         Relationships: [
           {
@@ -108,6 +111,9 @@ export type Database = {
           transmission: string | null
           updated_at: string
           user_id: string | null
+          video_poster_url: string | null
+          video_seconds: number | null
+          video_url: string | null
           vin: string | null
           year: string
         }
@@ -145,6 +151,9 @@ export type Database = {
           transmission?: string | null
           updated_at?: string
           user_id?: string | null
+          video_poster_url?: string | null
+          video_seconds?: number | null
+          video_url?: string | null
           vin?: string | null
           year: string
         }
@@ -182,6 +191,9 @@ export type Database = {
           transmission?: string | null
           updated_at?: string
           user_id?: string | null
+          video_poster_url?: string | null
+          video_seconds?: number | null
+          video_url?: string | null
           vin?: string | null
           year?: string
         }

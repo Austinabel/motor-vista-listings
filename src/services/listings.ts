@@ -1,3 +1,4 @@
+import { sortListingImages } from "@/lib/media";
 import { supabase } from "@/integrations/supabase/client";
 import { parseMileage } from "@/lib/format";
 import { LISTING_LIFECYCLE } from "@/config/features";
@@ -280,6 +281,14 @@ export interface ListingDetail {
   availabilityStatus: AvailabilityStatus | null;
   availabilityConfirmedAt: string | null;
   images: ListingImage[];
+  /** The seller's walk-around video, if any */
+  video: ListingVideo | null;
+}
+
+export interface ListingVideo {
+  url: string;
+  posterUrl: string | null;
+  seconds: number | null;
 }
 
 type DetailRow = {
@@ -304,29 +313,32 @@ type DetailRow = {
   expires_at: string | null;
   availability_status?: AvailabilityStatus;
   availability_confirmed_at?: string | null;
-  car_listing_images: { id: string; image_url: string; is_primary: boolean | null }[] | null;
+  video_url?: string | null;
+  video_poster_url?: string | null;
+  video_seconds?: number | string | null;
+  car_listing_images: { id: string; image_url: string; is_primary: boolean | null; position?: number | null }[] | null;
 };
+
+const DETAIL_COLUMNS = `id, user_id, make, model, year, price, condition, location, mileage, transmission, fuel_type, color, description, features, status, is_featured, created_at, updated_at, expires_at${LIFECYCLE_COLUMNS}`;
+// Columns from the listing-media migration; until it is applied the page loads without them
+const MEDIA_COLUMNS = ", video_url, video_poster_url, video_seconds, car_listing_images(id, image_url, is_primary, position)";
+const PLAIN_IMAGES = ", car_listing_images(id, image_url, is_primary)";
+const UNDEFINED_COLUMN = "42703";
 
 /**
  * One listing with its photos, or null when it does not exist or is not visible to this
  * visitor (database policies hide listings that are not active, except from their owner).
  */
 export async function fetchListingDetail(id: string): Promise<ListingDetail | null> {
-  const { data, error } = await supabase
-    .from("car_listings")
-    .select(
-      `id, user_id, make, model, year, price, condition, location, mileage, transmission, fuel_type, color, description, features, status, is_featured, created_at, updated_at, expires_at${LIFECYCLE_COLUMNS}, car_listing_images(id, image_url, is_primary)`
-    )
-    .eq("id", id)
-    .maybeSingle();
+  const load = (extra: string) => supabase.from("car_listings").select(DETAIL_COLUMNS + extra).eq("id", id).maybeSingle();
+  let { data, error } = await load(MEDIA_COLUMNS);
+  if (error?.code === UNDEFINED_COLUMN) ({ data, error } = await load(PLAIN_IMAGES));
 
   if (error) throw error;
   if (!data) return null;
 
   const row = data as unknown as DetailRow;
-  const images = [...(row.car_listing_images ?? [])].sort(
-    (a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary))
-  );
+  const images = sortListingImages(row.car_listing_images ?? []);
 
   return {
     id: row.id,
@@ -351,6 +363,9 @@ export async function fetchListingDetail(id: string): Promise<ListingDetail | nu
     availabilityStatus: row.availability_status ?? null,
     availabilityConfirmedAt: row.availability_confirmed_at ?? null,
     images: images.map((image) => ({ id: image.id, url: image.image_url })),
+    video: row.video_url
+      ? { url: row.video_url, posterUrl: row.video_poster_url ?? null, seconds: row.video_seconds == null ? null : Number(row.video_seconds) }
+      : null,
   };
 }
 

@@ -352,6 +352,22 @@ await as(admin, () => q("UPDATE platform_features SET mode='motorcars' WHERE fea
   ok("the record reveals no messages or buyers", !Object.keys(rec).some((k) => /content|buyer|message|phone$/.test(k)), Object.keys(rec).join());
 }
 
+// Listing photos and video
+{
+  const bucket = "https://x.supabase.co/storage/v1/object/public/car-listing-images/";
+  const photos = (n, start = 0) => Array.from({ length: n }, (_, i) => `('${car.id}','${bucket}p${start + i}.jpg',${start + i === 0},${start + i})`).join(",");
+  await db.exec(`DELETE FROM car_listing_images WHERE listing_id='${car.id}'`);
+  await step("seller adds 30 photos in their chosen order", () => as(seller, () => q(`INSERT INTO car_listing_images (listing_id,image_url,is_primary,position) VALUES ${photos(30)}`)));
+  await refused("a 31st photo is refused", () => as(seller, () => q(`INSERT INTO car_listing_images (listing_id,image_url,is_primary,position) VALUES ('${car.id}','${bucket}x.jpg',false,29)`)), /up to 30 photos/);
+  await db.exec(`DELETE FROM car_listing_images WHERE listing_id='${car.id}'`);
+  await refused("31 photos in one go are refused", () => as(seller, () => q(`INSERT INTO car_listing_images (listing_id,image_url,is_primary,position) VALUES ${photos(30)},('${car.id}','${bucket}y.jpg',false,29)`)), /up to 30 photos/);
+  await refused("a position outside 0 to 29 is refused", () => as(seller, () => q(`INSERT INTO car_listing_images (listing_id,image_url,is_primary,position) VALUES ('${car.id}','${bucket}z.jpg',true,30)`)), /position_check/);
+  await step("seller adds a minute-long video", () => as(seller, () => q("UPDATE car_listings SET video_url=$2, video_poster_url=$3, video_seconds=60 WHERE id=$1", [car.id, bucket + "v.mp4", bucket + "v.jpg"])));
+  await refused("a video over a minute is refused", () => as(seller, () => q("UPDATE car_listings SET video_seconds=95 WHERE id=$1", [car.id])), /video_seconds_check/);
+  await refused("a video from another site is refused", () => as(seller, () => q("UPDATE car_listings SET video_url='https://evil.example/v.mp4' WHERE id=$1", [car.id])), /video_url_check/);
+  ok("buyers can see the video", (await as(buyer, () => q("SELECT video_url FROM car_listings WHERE id=$1", [car.id])))[0]?.video_url === bucket + "v.mp4");
+}
+
 // ── Cleanup file test (supabase/live): runs last, as it deletes the test buyer ──
 {
   const finder = readFileSync("supabase/live/01_find_test_data.sql", "utf8");

@@ -312,7 +312,7 @@ const CarDetail = () => {
 
         <div className="mt-4 grid grid-cols-1 gap-8 lg:grid-cols-[1fr_380px]">
           <div className="min-w-0 space-y-8">
-            <ImageGallery images={listing.images} title={title} />
+            <ImageGallery images={listing.images} title={title} video={listing.video} />
 
             {/* Title block repeats here on small screens, where the sidebar sits below the photos */}
             <div className="lg:hidden">

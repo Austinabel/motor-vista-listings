@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Check, Upload, Car, Star, Crown, X } from "lucide-react";
+import { Check, Car, Star, Crown } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
@@ -21,6 +21,8 @@ import { normaliseVin } from "@/lib/inventory";
 import { vinError } from "@/services/inventory";
 
 import { usePageMeta } from "@/hooks/usePageMeta";
+import { MediaPicker, type PickedPhoto, type PickedVideo } from "@/components/listing/MediaPicker";
+import { MAX_LISTING_PHOTOS } from "@/lib/media";
 const SellYourCar = () => {
   usePageMeta({ title: "Sell your car", description: "List your car on Motorcars with photos and your price. Buyers contact you directly." });
   const navigate = useNavigate();
@@ -33,8 +35,9 @@ const SellYourCar = () => {
   const oioMode = useFeatureMode("oio");
   const oioLive = oioMode === "motorcars" || oioMode === "moatwave";
   const [vin, setVin] = useState("");
-  const [selectedImages, setSelectedImages] = useState<File[]>([]);
-  const [selectedImagePreviews, setSelectedImagePreviews] = useState<string[]>([]);
+  const [photos, setPhotos] = useState<PickedPhoto[]>([]);
+  const [video, setVideo] = useState<PickedVideo | null>(null);
+  const [mediaBusy, setMediaBusy] = useState(false);
   const [step, setStep] = useState<'form' | 'payment' | 'success'>('form');
   const [newListing, setNewListing] = useState<any>(null);
   const [listingPlansEnabled, setListingPlansEnabled] = useState(false);
@@ -140,7 +143,7 @@ const SellYourCar = () => {
       price: "Free",
       duration: "30 days",
       listingPrice: 0,
-      features: ["Listed in search for 30 days","Up to 5 photos","Buyers contact you directly"],
+      features: ["Listed in search for 30 days","Up to 30 photos and a 1-minute video","Buyers contact you directly"],
       icon: Car,
       color: "bg-muted border-border"
     },
@@ -150,7 +153,7 @@ const SellYourCar = () => {
       price: "₦7,500",
       duration: "60 days",
       listingPrice: 7500,
-      features: ["Listed for 60 days","Up to 20 photos","Priority email support"],
+      features: ["Listed for 60 days","Up to 30 photos and a 1-minute video","Priority email support"],
       icon: Star,
       color: "bg-accent/60 border-primary/30"
     },
@@ -160,7 +163,7 @@ const SellYourCar = () => {
       price: "₦35,000",
       duration: "90 days",
       listingPrice: 35000,
-      features: ["Listed for 90 days","Up to 20 photos","Featured badge","Eligible for homepage featured placement","Priority email support"],
+      features: ["Listed for 90 days","Up to 30 photos and a 1-minute video","Featured badge","Eligible for homepage featured placement","Priority email support"],
       icon: Crown,
       color: "bg-accent/50 border-gold/50"
     }
@@ -228,82 +231,56 @@ const SellYourCar = () => {
     }
   };
 
-  const getMaxImagesForPlan = (planId: string) => {
-    if (!listingPlansEnabled) return 5;
-    switch(planId) {
-      case "free": return 5;
-      case "standard": return 20;
-      case "featured": return 100; // effectively 'unlimited' for UI
-      default: return 5;
-    }
-  };
+  // Columns missing until the listing-media migration is applied: the write is retried without them
+  const missingColumn = (error: { code?: string } | null) => error?.code === "PGRST204" || error?.code === "42703";
 
-  // Handle image selection & previews
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    const maxImages = getMaxImagesForPlan(selectedPlan);
+  const publicUrl = (path: string) => supabase.storage.from("car-listing-images").getPublicUrl(path).data.publicUrl;
 
-    if (selectedImages.length + files.length > maxImages) {
-      toast.error(`Maximum ${maxImages} images allowed for the ${selectedPlan} plan`);
-      return;
-    }
-
-    const newPreviews = files.map(file => URL.createObjectURL(file));
-    setSelectedImages(prev => [...prev, ...files]);
-    setSelectedImagePreviews(prev => [...prev, ...newPreviews]);
-  };
-
-  const removeImage = (index: number) => {
-    setSelectedImages(prev => prev.filter((_, i) => i !== index));
-    // revoke objectURL
-    const url = selectedImagePreviews[index];
-    if (url) URL.revokeObjectURL(url);
-    setSelectedImagePreviews(prev => prev.filter((_, i) => i !== index));
-  };
-
-  // Upload selectedImages to storage and return array of public URLs
-  const uploadImagesToStorage = async (listingId: string, userId: string) : Promise<string[]> => {
-    if (selectedImages.length === 0) return [];
-
-    const uploadedUrls: string[] = [];
-
-    for (const [index, file] of selectedImages.entries()) {
-      try {
-        const fileExt = file.name.split('.').pop();
-        const fileName = `${userId}/${listingId}/${Date.now()}-${index}.${fileExt}`;
-
-        // upload file
-        const { error: uploadError } = await supabase.storage
-          .from('car-listing-images')
-          .upload(fileName, file);
-
-        if (uploadError) {
-          console.error('Error uploading file to storage:', uploadError);
-          toast.error(`Failed to upload ${file.name}`);
-          continue;
-        }
-
-        // get public url
-        const { data: urlData } = supabase.storage
-          .from('car-listing-images')
-          .getPublicUrl(fileName);
-
-        const publicUrl = urlData?.publicUrl;
-        if (publicUrl) {
-          uploadedUrls.push(publicUrl);
-        } else {
-          console.warn('No public URL returned for', fileName);
-        }
-      } catch (err) {
-        console.error('Upload exception', err);
+  /** Uploads the watermarked photos in the seller's order; the URLs keep that order (the first is primary). */
+  const uploadPhotos = async (listingId: string, userId: string): Promise<string[]> => {
+    const urls: string[] = [];
+    for (const [index, photo] of photos.entries()) {
+      const path = `${userId}/${listingId}/${Date.now()}-${index}.jpg`;
+      const { error } = await supabase.storage.from("car-listing-images").upload(path, photo.blob, { contentType: "image/jpeg" });
+      if (error) {
+        console.error("Photo upload failed:", error);
+        toast.error(`Photo ${index + 1} couldn't be uploaded.`);
+        continue;
       }
+      urls.push(publicUrl(path));
     }
+    return urls;
+  };
 
-    return uploadedUrls;
+  /** Uploads the watermarked video and its cover picture before the listing is saved. */
+  const uploadVideo = async (userId: string) => {
+    if (!video) return null;
+    const id = crypto.randomUUID();
+    const extension = video.blob.type.includes("mp4") ? "mp4" : "webm";
+    const videoPath = `${userId}/videos/${id}.${extension}`;
+    const posterPath = `${userId}/videos/${id}.jpg`;
+    const [videoUpload, posterUpload] = await Promise.all([
+      supabase.storage.from("car-listing-images").upload(videoPath, video.blob, { contentType: video.blob.type }),
+      supabase.storage.from("car-listing-images").upload(posterPath, video.poster, { contentType: "image/jpeg" }),
+    ]);
+    if (videoUpload.error) {
+      console.error("Video upload failed:", videoUpload.error);
+      toast.error("The video couldn't be uploaded, so the listing was saved without it.");
+      return null;
+    }
+    return {
+      video_url: publicUrl(videoPath),
+      video_poster_url: posterUpload.error ? null : publicUrl(posterPath),
+      video_seconds: video.seconds,
+    };
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mediaBusy) {
+      toast.error("Wait until your photos and video are ready.");
+      return;
+    }
     setLoading(true);
 
     try {
@@ -356,10 +333,11 @@ const SellYourCar = () => {
         return;
       }
 
-      // 1) Insert the car listing WITHOUT images (we need listing.id for file paths)
-      const { data: createdListing, error: listingError } = await supabase
-        .from('car_listings')
-        .insert({
+      // 1) The video goes up first, so the listing is saved with it
+      const videoFields = await uploadVideo(user.id);
+
+      // 2) Insert the car listing WITHOUT photos (we need listing.id for file paths)
+      const listingRow = {
           user_id: user.id,
           make: formData.make,
           model: formData.model,
@@ -379,9 +357,14 @@ const SellYourCar = () => {
           expires_at: expiresAt.toISOString(),
           status: listingStatus,
           ...(cleanVin ? { vin: cleanVin } : {}),
-        })
-        .select()
-        .single();
+      };
+      const insertListing = (row: typeof listingRow & Partial<NonNullable<typeof videoFields>>) =>
+        supabase.from('car_listings').insert(row).select().single();
+      let { data: createdListing, error: listingError } = await insertListing({ ...listingRow, ...(videoFields ?? {}) });
+      if (videoFields && missingColumn(listingError)) {
+        toast.error("Videos can't be saved until the site's database update is applied, so the listing was saved without it.");
+        ({ data: createdListing, error: listingError } = await insertListing(listingRow));
+      }
 
       if (listingError || !createdListing) {
         console.error('Listing insert error:', listingError);
@@ -390,21 +373,24 @@ const SellYourCar = () => {
         return;
       }
 
-      // 2) Upload selected images to storage and collect public URLs
-      if (selectedImages.length > 0) {
-        const uploadedUrls = await uploadImagesToStorage(createdListing.id, user.id);
+      // 3) Upload the photos and save them in the seller's order; the first is the primary photo
+      if (photos.length > 0) {
+        const uploadedUrls = await uploadPhotos(createdListing.id, user.id);
 
         if (uploadedUrls.length > 0) {
-          // 3) Insert images into car_listing_images table
           const imageRecords = uploadedUrls.map((url, index) => ({
             listing_id: createdListing.id,
             image_url: url,
-            is_primary: index === 0 // First image is primary
+            is_primary: index === 0,
+            position: index,
           }));
 
-          const { error: imageInsertError } = await supabase
-            .from('car_listing_images')
-            .insert(imageRecords);
+          let { error: imageInsertError } = await supabase.from('car_listing_images').insert(imageRecords);
+          if (missingColumn(imageInsertError)) {
+            ({ error: imageInsertError } = await supabase
+              .from('car_listing_images')
+              .insert(imageRecords.map(({ position: _position, ...record }) => record)));
+          }
 
           if (imageInsertError) {
             console.error('Error saving images to database:', imageInsertError);
@@ -768,34 +754,15 @@ const SellYourCar = () => {
                   </div>
 
                   <div>
-                    <Label>Upload Images</Label>
-                    <div className="border-2 border-dashed border-border rounded-lg p-6 text-center">
-                      <Upload className="h-12 w-12 mx-auto text-muted-foreground/70 mb-4" />
-                      <p className="text-muted-foreground mb-2">Drag and drop images here, or click to browse</p>
-                      <p className="text-sm text-muted-foreground mb-4">
-                        {selectedPlan === "free" ? "Up to 5 images" :
-                          selectedPlan === "standard" ? "Up to 20 images" : "Unlimited images"}
-                      </p>
-
-                      <input type="file" multiple accept="image/*" onChange={handleImageChange} className="hidden" id="image-upload" />
-                      <Button type="button" variant="outline" onClick={() => document.getElementById('image-upload')?.click()}>Choose Files</Button>
-                    </div>
-
-                    {selectedImages.length > 0 && (
-                      <div className="mt-4">
-                        <p className="text-sm text-muted-foreground mb-2">{selectedImages.length} image(s) selected:</p>
-                        <div className="flex gap-2 overflow-x-auto py-2">
-                          {selectedImagePreviews.map((src, idx) => (
-                            <div key={idx} className="relative w-28 h-20 flex-shrink-0">
-                              <img src={src} alt={`preview-${idx}`} className="w-full h-full object-cover rounded" />
-                              <button type="button" onClick={() => removeImage(idx)} className="absolute -top-1 -right-1 bg-card rounded-full p-1 shadow">
-                                <X className="h-3 w-3" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    <Label className="mb-2 block text-base">Photos and video</Label>
+                    <MediaPicker
+                      photos={photos}
+                      onPhotosChange={setPhotos}
+                      video={video}
+                      onVideoChange={setVideo}
+                      onBusyChange={setMediaBusy}
+                      maxPhotos={MAX_LISTING_PHOTOS}
+                    />
                   </div>
 
                   {listingPlansEnabled && (
@@ -809,8 +776,8 @@ const SellYourCar = () => {
                     </div>
                   )}
 
-                  <Button type="submit" className="w-full mt-6 bg-primary hover:bg-primary/90" disabled={loading}>
-                    {loading ? "Creating listing..." :
+                  <Button type="submit" className="w-full mt-6 bg-primary hover:bg-primary/90" disabled={loading || mediaBusy}>
+                    {mediaBusy ? "Preparing photos and video..." : loading ? "Uploading and creating listing..." :
                       (!listingPlansEnabled || selectedPlan === "free") ? "Submit Free Listing" :
                       `Proceed to Payment (${pricingPlans.find(p => p.id === selectedPlan)?.price})`}
                   </Button>
