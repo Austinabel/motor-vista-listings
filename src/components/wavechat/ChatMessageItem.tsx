@@ -7,13 +7,14 @@ import { useFeatureMode } from "@/hooks/useFeatureMode";
 import { REACTIONS, tickFor, type ChatRole, type WaveChatAction } from "@/lib/wavechat";
 import { waveChatService, type ChatAttachment, type ChatMessage, type ChatPromise, type ChatReaction, type ChatReceipt } from "@/services/wavechat";
 import { OfferCard, PromiseCard, QuoteCard, ReceiptCard } from "./ChatCards";
+import { LiveLookCard, LiveRequestCard } from "./LiveLookCards";
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString("en-NG", { hour: "numeric", minute: "2-digit" });
 
 const sizeLabel = (bytes: number) => (bytes > 1_000_000 ? `${(bytes / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1000))} KB`);
 
 /** Files live in a private bucket, so each is opened through a short-lived signed link. */
-const AttachmentView = ({ attachment }: { attachment: ChatAttachment }) => {
+const AttachmentView = ({ attachment, wide = false }: { attachment: ChatAttachment; wide?: boolean }) => {
   const mode = useFeatureMode("wavechat");
   const { data: url, isError } = useQuery({
     queryKey: ["wavechat", "attachment", attachment.path],
@@ -23,14 +24,17 @@ const AttachmentView = ({ attachment }: { attachment: ChatAttachment }) => {
   });
 
   if (isError) return <p className="text-sm opacity-80">This attachment couldn't be opened.</p>;
-  if (!url) return <div className="h-24 w-48 animate-pulse rounded-lg bg-muted" />;
+  if (!url) return <div className={`${wide ? "aspect-video w-full" : "h-24 w-48"} animate-pulse rounded-lg bg-muted`} />;
 
   if (attachment.type === "image") {
     return (
       <a href={url} target="_blank" rel="noopener noreferrer">
-        <img src={url} alt={attachment.name} className="max-h-64 max-w-full rounded-lg object-cover" />
+        <img src={url} alt={attachment.name} className={wide ? "w-full" : "max-h-64 max-w-full rounded-lg object-cover"} />
       </a>
     );
+  }
+  if (attachment.type === "video") {
+    return <video controls playsInline preload="metadata" src={url} className="aspect-video w-full" aria-label="Live video of the car" />;
   }
   if (attachment.type === "voice") {
     return <audio controls src={url} className="h-10 max-w-[260px]" aria-label="Voice note" />;
@@ -51,6 +55,7 @@ const replySnippet = (message: ChatMessage) => {
   if (message.content) return message.content;
   if (message.attachment?.type === "voice") return "Voice note";
   if (message.attachment?.type === "image") return "Photo";
+  if (message.attachment?.type === "video") return "Video";
   return message.attachment ? message.attachment.name : "Message";
 };
 
@@ -71,6 +76,9 @@ interface ChatMessageItemProps {
   replyTarget: ChatMessage | undefined;
   reactions: ChatReaction[];
   busy: boolean;
+  /** Ticks while the chat is open, so live-look countdowns stay current */
+  now: Date;
+  onAnswerLive: (request: ChatMessage) => void;
   onAct: (action: WaveChatAction, payload?: Record<string, unknown>) => void;
   onReply: (message: ChatMessage) => void;
   onReact: (message: ChatMessage, emoji: string | null) => void;
@@ -79,7 +87,7 @@ interface ChatMessageItemProps {
 
 /** One message: a card for structured records, otherwise a bubble with replies, reactions and ticks. */
 export const ChatMessageItem = ({
-  message, userId, role, open, receipts, promises, replyTarget, reactions, busy, onAct, onReply, onReact, onDelete,
+  message, userId, role, open, receipts, promises, replyTarget, reactions, busy, now, onAnswerLive, onAct, onReply, onReact, onDelete,
 }: ChatMessageItemProps) => {
   const mine = message.senderId === userId;
   const align = mine ? "items-end" : "items-start";
@@ -107,6 +115,17 @@ export const ChatMessageItem = ({
   if (message.kind === "promise") {
     const promise = promises.find((item) => item.id === message.payload?.promise_id);
     if (promise) return <div className={`flex flex-col ${align}`}><PromiseCard promise={promise} mine={mine} />{stamp}</div>;
+  }
+  if (message.kind === "live_request") {
+    return <div className={`flex flex-col ${align}`}><LiveRequestCard message={message} role={role} now={now} onAnswer={() => onAnswerLive(message)} />{stamp}</div>;
+  }
+  if (message.kind === "live_look" && message.attachment) {
+    return (
+      <div className={`flex flex-col ${align}`}>
+        <LiveLookCard message={message} mine={mine} media={<AttachmentView attachment={message.attachment} wide />} />
+        {stamp}
+      </div>
+    );
   }
   if (message.kind === "handover") {
     return <p className="mx-auto w-fit max-w-[90%] rounded-full bg-accent px-3 py-1 text-center text-xs font-medium text-accent-foreground">{message.content}</p>;

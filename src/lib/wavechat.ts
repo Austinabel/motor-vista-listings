@@ -13,7 +13,9 @@ export type MessageKind =
   | "payment"
   | "promise"
   | "receipt"
-  | "handover";
+  | "handover"
+  | "live_request"
+  | "live_look";
 
 export type WaveChatAction =
   | "ask_availability"
@@ -163,6 +165,30 @@ export const promiseState = (promise: { dueDate: string; keptAt: string | null; 
   if (promise.cancelledAt) return "replaced";
   if (promise.keptAt) return promise.keptOnTime ? "kept" : "kept_late";
   return promise.dueDate < today ? "overdue" : "open";
+};
+
+/** "Show me the car now": the seller has this long to answer, with a photo or a short video. */
+export const LIVE_LOOK_MINUTES = 30;
+export const LIVE_VIDEO_SECONDS = 15;
+
+export type LiveRequestState = "open" | "answered" | "expired";
+
+/** Where a buyer's live-look request stands; the database refuses answers after the same 30 minutes. */
+export const liveRequestState = (request: { createdAt: string; payload: Record<string, unknown> | null }, now: Date = new Date()): LiveRequestState => {
+  if (request.payload?.status === "answered") return "answered";
+  const age = now.getTime() - new Date(request.createdAt).getTime();
+  return age < LIVE_LOOK_MINUTES * 60_000 ? "open" : "expired";
+};
+
+/** Whole minutes left to answer, at least 1 while the request is open. */
+export const liveMinutesLeft = (createdAt: string, now: Date = new Date()) =>
+  Math.max(1, Math.ceil((new Date(createdAt).getTime() + LIVE_LOOK_MINUTES * 60_000 - now.getTime()) / 60_000));
+
+/** How quickly the seller answered, from the server's times. */
+export const liveReplyLabel = (seconds: number) => {
+  if (!Number.isFinite(seconds) || seconds < 60) return "under a minute after the buyer asked";
+  const minutes = Math.round(seconds / 60);
+  return `${minutes} min after the buyer asked`;
 };
 
 /** Today's date in Lagos as YYYY-MM-DD. */

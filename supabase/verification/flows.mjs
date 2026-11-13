@@ -28,7 +28,7 @@ await db.exec(`
   CREATE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT current_user::text $$;
   CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT '{}'::jsonb $$;
   CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean DEFAULT false, file_size_limit bigint, allowed_mime_types text[]);
-  CREATE TABLE storage.objects (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), bucket_id text, name text, owner uuid);
+  CREATE TABLE storage.objects (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), bucket_id text, name text, owner uuid, created_at timestamptz DEFAULT now());
   ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
   CREATE FUNCTION storage.foldername(name text) RETURNS text[] LANGUAGE sql IMMUTABLE AS $$ SELECT (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
   CREATE PUBLICATION supabase_realtime;
@@ -366,6 +366,62 @@ await as(admin, () => q("UPDATE platform_features SET mode='motorcars' WHERE fea
   await refused("a video over a minute is refused", () => as(seller, () => q("UPDATE car_listings SET video_seconds=95 WHERE id=$1", [car.id])), /video_seconds_check/);
   await refused("a video from another site is refused", () => as(seller, () => q("UPDATE car_listings SET video_url='https://evil.example/v.mp4' WHERE id=$1", [car.id])), /video_url_check/);
   ok("buyers can see the video", (await as(buyer, () => q("SELECT video_url FROM car_listings WHERE id=$1", [car.id])))[0]?.video_url === bucket + "v.mp4");
+}
+
+// Show me the car now (live look)
+{
+  const liveCar = await newCar("Lexus", "JTJBM7FX5E5000003");
+  const lc = (await as(buyer, () => q("SELECT public.start_wavechat($1) id", [liveCar])))[0].id;
+  const ask = (u = buyer) => as(u, () => q("SELECT public.request_live_look($1,$2) id", [lc, crypto.randomUUID()]));
+  const upload = (u, name) => q("INSERT INTO storage.objects (bucket_id,name,owner) VALUES ('wavechat',$1,$2)", [name, u]);
+  const answer = (u, req, path, type = "image", seconds = null) =>
+    as(u, () => q("SELECT public.send_live_look($1,$2,$3,$4,$5,$6) id", [req, path, type, 200000, seconds, crypto.randomUUID()]));
+
+  const early = `${lc}/live/early.jpg`;
+  await upload(seller, early);
+  await new Promise((r) => setTimeout(r, 20));
+  await refused("the seller can't ask for a live look", () => ask(seller), /Only the buyer/);
+  await refused("a stranger can't ask", () => ask(stranger), /not found/);
+  let req;
+  await step("buyer asks to see the car now", async () => { req = (await ask())[0].id; });
+  await refused("one open request at a time", () => ask(), /already asked/);
+  await refused("a picture taken before the request is refused", () => answer(seller, req, early), /after the buyer asks/);
+  await refused("the buyer can't answer their own request", () => answer(buyer, req, early), /Only the seller/);
+  await refused("a file that was never uploaded is refused", () => answer(seller, req, `${lc}/live/none.jpg`), /Upload the file first/);
+  const strangers = `${lc}/live/stranger.jpg`;
+  await upload(stranger, strangers);
+  await refused("someone else's upload is refused", () => answer(seller, req, strangers), /Upload the file first/);
+  await upload(seller, `${conv}/live/elsewhere.jpg`);
+  await refused("a file from another conversation is refused", () => answer(seller, req, `${conv}/live/elsewhere.jpg`), /not valid/);
+  const longClip = `${lc}/live/long.mp4`;
+  await upload(seller, longClip);
+  await refused("a live video over 15 seconds is refused", () => answer(seller, req, longClip, "video", 40), /15 seconds/);
+  const fresh = `${lc}/live/fresh.mp4`;
+  await upload(seller, fresh);
+  let look;
+  await step("seller answers with a fresh 12-second video", async () => { look = (await answer(seller, req, fresh, "video", 12))[0].id; });
+  const lookRow = (await q("SELECT kind, attachment_type, attachment_duration, payload FROM messages WHERE id=$1", [look]))[0];
+  ok("the answer is a live look with its timing", lookRow.kind === "live_look" && lookRow.attachment_type === "video" && lookRow.attachment_duration === 12 && Number(lookRow.payload.reply_seconds) >= 0, JSON.stringify(lookRow));
+  ok("the request shows answered", (await q("SELECT payload->>'status' s FROM messages WHERE id=$1", [req]))[0].s === "answered");
+  await refused("a request is answered once", () => answer(seller, req, fresh, "video", 12), /already been answered/);
+  await refused("live looks can't be deleted", () => as(seller, () => q("SELECT public.delete_my_message($1)", [look])), /cannot be deleted/);
+  await refused("a plain message can't carry a video", () => as(seller, () => q(`INSERT INTO messages (conversation_id,sender_id,content,attachment_path,attachment_type,attachment_name,attachment_size) VALUES ($1,$2,'',$3,'video','v.mp4',100)`, [lc, seller, `${lc}/v.mp4`])), /live looks/);
+  await refused("buyers can't fake a live look", () => as(buyer, () => q(`INSERT INTO messages (conversation_id,sender_id,content,kind) VALUES ($1,$2,'x','live_look')`, [lc, buyer])), /WaveChat actions/);
+  ok("the stranger sees none of it", (await as(stranger, () => q("SELECT id FROM messages WHERE conversation_id=$1", [lc]))).length === 0);
+
+  await step("buyer asks again", async () => { req = (await ask())[0].id; });
+  await q("UPDATE messages SET created_at = now() - interval '31 minutes' WHERE id=$1", [req]);
+  const late = `${lc}/live/late.jpg`;
+  await upload(seller, late);
+  await refused("an answer after 30 minutes is refused", () => answer(seller, req, late), /expired/);
+  await step("after it expires the buyer can ask once more", async () => { await ask(); });
+  await refused("no more than 3 requests a day", async () => {
+    await q("UPDATE messages SET payload = payload || '{\"status\":\"expired\"}' WHERE conversation_id=$1 AND kind='live_request'", [lc]);
+    await ask();
+  }, /3 times a day/);
+  await as(seller, () => q("UPDATE car_listings SET availability_status='sold' WHERE id=$1", [liveCar])).catch(() => q("UPDATE car_listings SET availability_status='sold' WHERE id=$1", [liveCar]));
+  await q("DELETE FROM messages WHERE conversation_id=$1 AND kind='live_request' AND created_at > now() - interval '1 minute'", [lc]);
+  await refused("no live look once the car is not available", () => ask(), /not marked available/);
 }
 
 // ── Cleanup file test (supabase/live): runs last, as it deletes the test buyer ──

@@ -1154,6 +1154,14 @@ export type Database = {
         Args: { _conversation_id: string; _action: string; _payload?: Json; _client_event_id?: string }
         Returns: string
       }
+      request_live_look: {
+        Args: { _conversation_id: string; _client_event_id?: string }
+        Returns: string
+      }
+      send_live_look: {
+        Args: { _request_id: string; _path: string; _type: string; _size: number; _seconds?: number | null; _client_event_id?: string }
+        Returns: string
+      }
       count_unread_messages: {
         Args: Record<PropertyKey, never>
         Returns: number

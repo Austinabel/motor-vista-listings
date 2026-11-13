@@ -32,14 +32,14 @@ export interface ChatConversation {
   unread: number;
 }
 
-export type AttachmentType = "image" | "file" | "voice";
+export type AttachmentType = "image" | "file" | "voice" | "video";
 
 export interface ChatAttachment {
   path: string;
   type: AttachmentType;
   name: string;
   size: number;
-  /** Seconds, for voice notes */
+  /** Seconds, for voice notes and videos */
   duration: number | null;
 }
 
@@ -116,6 +116,10 @@ export interface WaveChatService {
   uploadAttachment(conversationId: string, file: Blob, type: AttachmentType, name: string, duration?: number): Promise<ChatAttachment>;
   attachmentUrl(path: string): Promise<string>;
   act(conversationId: string, action: WaveChatAction, payload?: Record<string, unknown>): Promise<void>;
+  /** The buyer asks to see the car now. */
+  requestLiveLook(conversationId: string): Promise<void>;
+  /** The seller answers with a photo or video just taken with the in-app camera. */
+  sendLiveLook(conversationId: string, requestId: string, file: Blob, type: "image" | "video", seconds?: number): Promise<void>;
   react(messageId: string, userId: string, emoji: string | null): Promise<void>;
   deleteMessage(messageId: string): Promise<void>;
   markRead(conversationId: string): Promise<void>;
@@ -376,6 +380,28 @@ const motorcarsChat: WaveChatService = {
     if (error) throw new Error(error.message);
   },
 
+  async requestLiveLook(conversationId) {
+    const { error } = await supabase.rpc("request_live_look", { _conversation_id: conversationId, _client_event_id: crypto.randomUUID() });
+    if (error) throw new Error(error.message);
+  },
+
+  async sendLiveLook(conversationId, requestId, file, type, seconds) {
+    const extension = type === "image" ? "jpg" : file.type.includes("mp4") ? "mp4" : "webm";
+    // The live folder can't be deleted from, and the database checks the file arrived after the request
+    const path = `${conversationId}/live/${crypto.randomUUID()}.${extension}`;
+    const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file.type || undefined });
+    if (uploadError) throw new Error(uploadError.message);
+    const { error } = await supabase.rpc("send_live_look", {
+      _request_id: requestId,
+      _path: path,
+      _type: type,
+      _size: file.size,
+      _seconds: type === "video" ? seconds ?? null : null,
+      _client_event_id: crypto.randomUUID(),
+    });
+    if (error) throw new Error(error.message);
+  },
+
   async react(messageId, userId, emoji) {
     const { error } = emoji
       ? await supabase.from("message_reactions").upsert({ message_id: messageId, user_id: userId, emoji })
@@ -485,6 +511,8 @@ const moatwaveChat: WaveChatService = {
   uploadAttachment: notConnected,
   attachmentUrl: notConnected,
   act: notConnected,
+  requestLiveLook: notConnected,
+  sendLiveLook: notConnected,
   react: notConnected,
   deleteMessage: notConnected,
   markRead: notConnected,

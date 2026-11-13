@@ -2,20 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowLeft, CalendarCheck, CalendarClock, Camera, Car, CheckCircle2, CircleHelp, ClipboardCheck, FileText, HandCoins, Receipt, Wallet, Wrench, XCircle,
+  ArrowLeft, CalendarCheck, CalendarClock, Camera, Car, CheckCircle2, CircleHelp, ClipboardCheck, FileText, HandCoins, Radio, Receipt, Wallet, Wrench, XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { useFeatureMode } from "@/hooks/useFeatureMode";
 import { formatDate, formatNaira } from "@/lib/format";
 import {
-  ACTION_LABELS, STAGES, availableActions, lagosToday, lastSeenLabel, promiseState, stageIndex, type WaveChatAction,
+  ACTION_LABELS, STAGES, availableActions, lagosToday, lastSeenLabel, liveMinutesLeft, liveRequestState, promiseState, stageIndex, type WaveChatAction,
 } from "@/lib/wavechat";
 import { waveChatService, type AttachmentType, type ChatMessage, type PresenceHandle } from "@/services/wavechat";
 import { ChatActionForm, FORM_ACTIONS, type FormAction } from "./ChatActionForm";
 import { ChatComposer } from "./ChatComposer";
 import { ChatMessageItem } from "./ChatMessageItem";
 import { HandoverChecklist } from "./HandoverChecklist";
+import { LiveLookCamera, type LiveCapture } from "./LiveLookCamera";
 
 const ICONS: Partial<Record<WaveChatAction, typeof Car>> = {
   ask_availability: CircleHelp,
@@ -46,6 +47,8 @@ export const WaveChatThread = ({ conversationId, userId, onBack }: WaveChatThrea
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [presence, setPresence] = useState({ online: false, typing: false });
   const presenceRef = useRef<PresenceHandle | null>(null);
+  const [answering, setAnswering] = useState<ChatMessage | null>(null);
+  const [now, setNow] = useState(() => new Date());
   const endRef = useRef<HTMLDivElement>(null);
 
   const key = (name: string) => ["wavechat", name, conversationId];
@@ -86,7 +89,32 @@ export const WaveChatThread = ({ conversationId, userId, onBack }: WaveChatThrea
     }
   }, [messages.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Live-look countdowns and expiry follow the clock while the chat is open
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const onError = (error: Error) => toast.error(error.message);
+
+  const askLive = useMutation({
+    mutationFn: () => service.requestLiveLook(conversationId),
+    onSuccess: () => {
+      toast.success("Asked. The seller has 30 minutes to send a live photo or video.");
+      refresh();
+    },
+    onError,
+  });
+
+  const sendLive = useMutation({
+    mutationFn: ({ request, capture }: { request: ChatMessage; capture: LiveCapture }) =>
+      service.sendLiveLook(conversationId, request.id, capture.blob, capture.type, capture.seconds),
+    onSuccess: () => {
+      setAnswering(null);
+      refresh();
+    },
+    onError,
+  });
 
   const act = useMutation({
     mutationFn: ({ action, payload }: { action: WaveChatAction; payload?: Record<string, unknown> }) => service.act(conversationId, action, payload),
@@ -141,6 +169,9 @@ export const WaveChatThread = ({ conversationId, userId, onBack }: WaveChatThrea
   const progress = stageIndex(conversation.stage);
   const today = lagosToday();
   const openPromise = [...promises].reverse().find((promise) => ["open", "overdue"].includes(promiseState(promise, today)));
+  const openLive = messages.find((message) => message.kind === "live_request" && liveRequestState(message, now) === "open");
+  const canAskLive =
+    conversation.role === "buyer" && negotiating && conversation.car?.availabilityStatus === "available" && !openLive;
   const status = presence.typing ? "typing…" : presence.online ? "online" : lastSeenLabel(lastSeenQuery.data ?? null);
 
   const onAction = (action: WaveChatAction) => {
@@ -224,6 +255,8 @@ export const WaveChatThread = ({ conversationId, userId, onBack }: WaveChatThrea
             replyTarget={message.replyToId ? messages.find((item) => item.id === message.replyToId) : undefined}
             reactions={reactions.filter((reaction) => reaction.messageId === message.id)}
             busy={act.isPending}
+            now={now}
+            onAnswerLive={setAnswering}
             onAct={(action, payload) => act.mutate({ action, payload })}
             onReply={setReplyingTo}
             onReact={(target, emoji) => react.mutate({ message: target, emoji })}
@@ -242,9 +275,22 @@ export const WaveChatThread = ({ conversationId, userId, onBack }: WaveChatThrea
         />
       )}
 
-      {actions.length > 0 && (
+      {(actions.length > 0 || canAskLive) && (
         <div className="max-h-[45%] overflow-y-auto border-t p-3">
           <div className="flex flex-wrap gap-2">
+            {canAskLive && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="border-red-500/60 text-red-700 hover:bg-red-50 hover:text-red-800"
+                disabled={askLive.isPending}
+                onClick={() => askLive.mutate()}
+              >
+                <Radio className="mr-1.5 h-4 w-4" />
+                Show me the car now
+              </Button>
+            )}
             {actions.map((action) => {
               const Icon = ICONS[action] ?? CircleHelp;
               return (
@@ -266,6 +312,14 @@ export const WaveChatThread = ({ conversationId, userId, onBack }: WaveChatThrea
           )}
         </div>
       )}
+
+      <LiveLookCamera
+        open={Boolean(answering)}
+        minutesLeft={answering ? liveMinutesLeft(answering.createdAt, now) : 0}
+        sending={sendLive.isPending}
+        onClose={() => setAnswering(null)}
+        onSend={(capture) => answering && sendLive.mutate({ request: answering, capture })}
+      />
 
       {!closed && (
         <ChatComposer

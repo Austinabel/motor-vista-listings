@@ -12,6 +12,8 @@ const PREVIEW: Record<string, string> = {
   quote: "New quote",
   receipt: "New receipt",
   promise: "New payment promise",
+  live_request: "A buyer wants to see the car now",
+  live_look: "Live look from the seller",
 };
 
 export const useWaveChatLive = () => {

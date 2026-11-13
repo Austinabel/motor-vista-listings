@@ -29,6 +29,27 @@ export const drawWatermark = (ctx: CanvasRenderingContext2D, width: number, heig
   ctx.restore();
 };
 
+/** "LIVE · date, time" in Lagos time, as stamped on live looks. */
+export const liveStampText = (at: Date = new Date()) =>
+  `LIVE · ${at.toLocaleString("en-NG", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })}`;
+
+/** A red "LIVE" label with the date and time in the top-left corner, for pictures taken with the live camera. */
+export const drawLiveStamp = (ctx: CanvasRenderingContext2D, width: number, height: number, text: string) => {
+  const size = Math.max(13, Math.round(Math.max(width, height) * 0.026));
+  const pad = Math.round(size * 0.5);
+  const margin = Math.round(size * 0.8);
+  ctx.save();
+  ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  const boxWidth = ctx.measureText(text).width + pad * 2;
+  ctx.fillStyle = "rgba(220, 38, 38, 0.88)";
+  ctx.fillRect(margin, margin, boxWidth, size + pad * 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(text, margin + pad, margin + pad);
+  ctx.restore();
+};
+
 /** Scales a size down so its longer edge is at most `max`, keeping even numbers (video encoders need them). */
 export const fitWithin = (width: number, height: number, max: number) => {
   const scale = Math.min(1, max / Math.max(width, height));
@@ -36,7 +57,7 @@ export const fitWithin = (width: number, height: number, max: number) => {
   return { width: even(width), height: even(height) };
 };
 
-const canvasBlob = (canvas: HTMLCanvasElement, type: string, quality: number) =>
+export const canvasBlob = (canvas: HTMLCanvasElement, type: string, quality: number) =>
   new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new MediaError("The photo couldn't be prepared."))), type, quality)
   );
@@ -78,7 +99,7 @@ export const watermarkPhoto = async (file: Blob): Promise<Blob> => {
   }
 };
 
-const VIDEO_TYPES = [
+export const VIDEO_TYPES = [
   "video/mp4;codecs=avc1.42E01F,mp4a.40.2",
   "video/mp4",
   "video/webm;codecs=vp9,opus",
