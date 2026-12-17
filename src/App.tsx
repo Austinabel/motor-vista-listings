@@ -30,6 +30,9 @@ import Privacy from "./pages/Privacy";
 import CarValuation from "./pages/CarValuation";
 import Insurance from "./pages/Insurance";
 import Financing from "./pages/Financing";
+import Services from "./pages/Services";
+import ServiceProvider from "./pages/ServiceProvider";
+import ServiceProviderRegister from "./pages/ServiceProviderRegister";
 import AdminLogin from "./pages/AdminLogin";
 import EditProfile from "./pages/EditProfile";
 import Favorites from "./pages/Favorites";
@@ -143,6 +146,10 @@ const AppContent = () => {
           <Route path="/car-valuation" element={<CarValuation />} />
           <Route path="/insurance" element={<Insurance />} />
           <Route path="/financing" element={<Financing />} />
+          <Route path="/services" element={<Services />} />
+          <Route path="/services/register" element={<ServiceProviderRegister />} />
+          <Route path="/services/provider/:id" element={<ServiceProvider />} />
+          <Route path="/services/:category" element={<Services />} />
           <Route path="/moatwave" element={<MoatwaveRoute />} />
           <Route path="/admin/login" element={<AdminLogin />} />
           {/* No public admin sign-up: admins are granted in the database */}

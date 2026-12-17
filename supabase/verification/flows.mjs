@@ -424,6 +424,71 @@ await as(admin, () => q("UPDATE platform_features SET mode='motorcars' WHERE fea
   await refused("no live look once the car is not available", () => ask(), /not marked available/);
 }
 
+// Auto services directory
+{
+  const photo = "https://x.supabase.co/storage/v1/object/public/service-provider-photos/";
+  const register = (u, fields = {}) => {
+    const row = { kind: "business", name: "Tom's Auto Clinic", categories: ["mechanics", "diagnostics"], state: "Lagos", area: "Ikeja",
+      address: "12 Allen Avenue", phone: "08051112222", photo_urls: [photo + "a.jpg"], cac_number: "RC 123456", ...fields };
+    const keys = Object.keys(row);
+    return as(u, () => q(`INSERT INTO service_providers (${keys.join(",")}) VALUES (${keys.map((_, i) => "$" + (i + 1)).join(",")}) RETURNING id, status, user_id, verified_business`, Object.values(row)));
+  };
+  const listed = (cat = null, state = null) => as(null, () => q("SELECT * FROM get_public_service_providers($1,$2)", [cat, state]));
+  const profile = (id) => as(null, () => q("SELECT * FROM get_public_service_provider($1)", [id]));
+  const mine = async (u) => (await as(u, () => q("SELECT * FROM service_providers WHERE user_id=$1", [u])))[0];
+
+  await refused("signed-out visitors can't register a provider", () => register(null), /permission|row-level|violates/);
+  await refused("an unknown service type is refused", () => register(stranger, { categories: ["massage"] }), /categories_check/);
+  await refused("more than 5 service types is refused", () => register(stranger, { categories: ["mechanics", "painters", "diagnostics", "auto-glass", "spare-parts", "tyres-wheels"] }), /categories_check/);
+  await refused("a phone number that isn't Nigerian is refused", () => register(stranger, { phone: "12345" }), /phone_check/);
+  await refused("a business without an address is refused", () => register(stranger, { address: null }), /business_address/);
+  await refused("photos from another site are refused", () => register(stranger, { photo_urls: ["https://evil.example/a.jpg"] }), /photo_urls/);
+  let tom;
+  await step("a workshop registers, asking to be approved and verified", async () => {
+    tom = (await as(stranger, () => q(`INSERT INTO service_providers (kind,name,categories,state,area,address,phone,cac_number,status,verified_business,user_id)
+      VALUES ('business','Tom''s Auto Clinic','{mechanics,diagnostics}','Lagos','Ikeja','12 Allen Avenue','08051112222','RC 123456','approved',true,$1) RETURNING *`, [buyer])))[0];
+  });
+  ok("it waits for review, unverified, under the person's own account", tom.status === "pending" && !tom.verified_business && tom.user_id === stranger, JSON.stringify(tom));
+  await refused("one provider record per account", () => register(stranger, { name: "Second shop" }), /duplicate|unique/);
+  ok("the public can't see a pending provider", (await listed()).length === 0 && (await profile(tom.id)).length === 0);
+  await as(stranger, () => q("UPDATE service_providers SET status='approved', verified_business=true, admin_note='ok' WHERE id=$1", [tom.id]));
+  ok("a provider can't approve or verify themselves", (await mine(stranger)).status === "pending" && !(await mine(stranger)).verified_business);
+  ok("other people can't read a provider's record", (await as(buyer, () => q("SELECT id FROM service_providers WHERE id=$1", [tom.id]))).length === 0);
+  await as(buyer, () => q("UPDATE service_providers SET name='Hijacked' WHERE id=$1", [tom.id]));
+  ok("other people can't change it", (await mine(stranger)).name === "Tom's Auto Clinic");
+
+  let bala;
+  await step("an individual mechanic registers without an address", async () => {
+    bala = (await register(buyer, { kind: "individual", name: "Bala Roadside Mechanic", categories: ["mechanics"], state: "FCT", area: "Wuse", address: null, phone: "08031234567", cac_number: null, photo_urls: [] }))[0];
+  });
+  await step("admin approves and verifies the workshop", () => as(admin, () => q("UPDATE service_providers SET status='approved', verified_business=true WHERE id=$1", [tom.id])));
+  await step("admin approves the individual", () => as(admin, () => q("UPDATE service_providers SET status='approved' WHERE id=$1", [bala.id])));
+  await refused("individuals can't be marked verified businesses", () => as(admin, () => q("UPDATE service_providers SET verified_business=true WHERE id=$1", [bala.id])), /verified_business/);
+  ok("approval records when it was reviewed", Boolean((await mine(stranger)).reviewed_at));
+
+  const all = await listed();
+  ok("both approved providers are listed, verified business first", all.length === 2 && all[0].id === tom.id, JSON.stringify(all.map((r) => r.name)));
+  ok("filter by service type", (await listed("diagnostics")).map((r) => r.id).join() === tom.id);
+  ok("filter by state", (await listed(null, "FCT")).map((r) => r.id).join() === bala.id);
+  ok("the list hides phone numbers, CAC and documents", !Object.keys(all[0]).some((k) => /phone|cac|document|admin|user/.test(k)), Object.keys(all[0]).join());
+  const page = (await profile(tom.id))[0];
+  ok("the profile shows how to reach them", page?.phone === "08051112222" && page.address === "12 Allen Avenue");
+  ok("the profile never shows CAC, documents, notes or the owner's account", !Object.keys(page).some((k) => /cac|document|admin|user/.test(k)), Object.keys(page).join());
+  const counts = Object.fromEntries((await as(null, () => q("SELECT * FROM get_service_category_counts()"))).map((r) => [r.category, r.providers]));
+  ok("service type counts", counts.mechanics === 2 && counts.diagnostics === 1, JSON.stringify(counts));
+
+  await as(stranger, () => q("UPDATE service_providers SET area='Ikeja GRA', opening_hours='Mon-Sat 8am-6pm' WHERE id=$1", [tom.id]));
+  ok("everyday edits keep the provider listed", (await mine(stranger)).status === "approved" && (await mine(stranger)).verified_business);
+  await as(stranger, () => q("UPDATE service_providers SET name='Tom Motors' WHERE id=$1", [tom.id]));
+  ok("a new name goes back for review and loses the badge until checked", (await mine(stranger)).status === "pending" && !(await mine(stranger)).verified_business);
+  await as(admin, () => q("UPDATE service_providers SET status='rejected', admin_note='Send a clear CAC certificate' WHERE id=$1", [tom.id]));
+  await as(stranger, () => q("UPDATE service_providers SET cac_number='RC 654321' WHERE id=$1", [tom.id]));
+  ok("a rejected provider who fixes their details is reviewed again", (await mine(stranger)).status === "pending");
+  await as(admin, () => q("UPDATE service_providers SET status='suspended' WHERE id=$1", [bala.id]));
+  await as(buyer, () => q("UPDATE service_providers SET description='Back again' WHERE id=$1", [bala.id]));
+  ok("a suspended provider stays suspended and hidden", (await mine(buyer)).status === "suspended" && (await profile(bala.id)).length === 0);
+}
+
 // ── Cleanup file test (supabase/live): runs last, as it deletes the test buyer ──
 {
   const finder = readFileSync("supabase/live/01_find_test_data.sql", "utf8");

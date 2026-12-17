@@ -20,6 +20,7 @@ import { FeaturedListingsManager } from "@/components/admin/FeaturedListingsMana
 import { ListingEnhancementManager } from "@/components/admin/ListingEnhancementManager";
 import { NotificationManager } from "@/components/admin/NotificationManager";
 import { ReportsManager } from "@/components/admin/ReportsManager";
+import { ServiceProvidersManager } from "@/components/admin/ServiceProvidersManager";
 import { PlatformFeaturesManager } from "@/components/admin/PlatformFeaturesManager";
 import { LISTING_LIFECYCLE } from "@/config/features";
 
@@ -630,6 +631,7 @@ const Admin = () => {
           <TabsList>
             <TabsTrigger value="listings">Car Listings</TabsTrigger>
             <TabsTrigger value="dealers">Dealers</TabsTrigger>
+            <TabsTrigger value="services">Service providers</TabsTrigger>
             <TabsTrigger value="featured">Featured Manager</TabsTrigger>
             <TabsTrigger value="requests">Ad Requests</TabsTrigger>
             <TabsTrigger value="notifications">Notifications</TabsTrigger>
@@ -1319,6 +1321,10 @@ const Admin = () => {
               <ReportsManager />
             </TabsContent>
           )}
+
+          <TabsContent value="services">
+            <ServiceProvidersManager />
+          </TabsContent>
 
           {/* Add Dealer Tab */}
           <TabsContent value="add-dealer">

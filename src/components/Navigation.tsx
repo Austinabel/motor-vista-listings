@@ -7,7 +7,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Car, ChevronDown, Edit, Heart, LayoutDashboard, LogOut, MessageSquare, Search, Settings, User, Zap } from "lucide-react";
+import { Car, ChevronDown, Edit, Heart, LayoutDashboard, LogOut, MessageSquare, Search, Settings, User, Wrench, Zap } from "lucide-react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUnreadMessages, useWaveChatLive } from "@/components/wavechat/WaveChatNotifier";
@@ -149,6 +149,9 @@ export const Navigation = () => {
           <Link to={chatPath}><MessageSquare className="mr-2 h-4 w-4" />{waveChatLive ? "WaveChat" : "Messages"}</Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
+          <Link to="/services/register"><Wrench className="mr-2 h-4 w-4" />Auto service listing</Link>
+        </DropdownMenuItem>
+        <DropdownMenuItem asChild>
           <Link to="/profile/boost-sales"><Zap className="mr-2 h-4 w-4" />Boost sales</Link>
         </DropdownMenuItem>
         <DropdownMenuItem asChild>
@@ -206,12 +209,7 @@ export const Navigation = () => {
           </DropdownMenu>
 
           <NavLink to="/dealers" className={navLinkClass}>Car stands</NavLink>
-          <Link
-            to="/#services"
-            className="rounded-lg px-3 py-2 text-sm font-semibold text-primary-foreground/85 transition-colors hover:bg-primary-foreground/10 hover:text-primary-foreground"
-          >
-            Auto services
-          </Link>
+          <NavLink to="/services" className={navLinkClass}>Auto services</NavLink>
           <NavLink to="/sell" className={navLinkClass}>Sell your car</NavLink>
           {user && waveChatLive && <NavLink to={WAVECHAT_PATH} className={navLinkClass}>WaveChat</NavLink>}
         </div>

@@ -43,8 +43,8 @@ export const platformCapabilities = {
     note: "Claude through the argus server function, capped, falling back to fixed rules in lib/argus.ts; Moatwave's Argus later",
   },
   serviceDirectory: {
-    provider: "unavailable",
+    provider: "supabase",
     moatwaveConnected: false,
-    note: "No auto-service providers are onboarded yet",
+    note: "Auto-service providers in service_providers, reviewed by admins; Moatwave business identities later",
   },
 } satisfies Record<string, PlatformCapability>;

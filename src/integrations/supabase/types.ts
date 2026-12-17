@@ -1081,6 +1081,93 @@ export type Database = {
         }
         Relationships: []
       }
+      service_providers: {
+        Row: {
+          id: string
+          user_id: string
+          kind: string
+          name: string
+          categories: string[]
+          description: string | null
+          state: string
+          area: string
+          address: string | null
+          landmark: string | null
+          phone: string
+          whatsapp: string | null
+          brands: string[]
+          opening_hours: string | null
+          years_experience: number | null
+          mobile_service: boolean
+          emergency: boolean
+          photo_urls: string[]
+          cac_number: string | null
+          document_path: string | null
+          status: string
+          verified_business: boolean
+          admin_note: string | null
+          reviewed_at: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          user_id?: string
+          kind: string
+          name: string
+          categories: string[]
+          description?: string | null
+          state: string
+          area: string
+          address?: string | null
+          landmark?: string | null
+          phone: string
+          whatsapp?: string | null
+          brands?: string[]
+          opening_hours?: string | null
+          years_experience?: number | null
+          mobile_service?: boolean
+          emergency?: boolean
+          photo_urls?: string[]
+          cac_number?: string | null
+          document_path?: string | null
+          status?: string
+          verified_business?: boolean
+          admin_note?: string | null
+          reviewed_at?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          user_id?: string
+          kind?: string
+          name?: string
+          categories?: string[]
+          description?: string | null
+          state?: string
+          area?: string
+          address?: string | null
+          landmark?: string | null
+          phone?: string
+          whatsapp?: string | null
+          brands?: string[]
+          opening_hours?: string | null
+          years_experience?: number | null
+          mobile_service?: boolean
+          emergency?: boolean
+          photo_urls?: string[]
+          cac_number?: string | null
+          document_path?: string | null
+          status?: string
+          verified_business?: boolean
+          admin_note?: string | null
+          reviewed_at?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       user_roles: {
         Row: {
           created_at: string | null
@@ -1278,6 +1365,52 @@ export type Database = {
           id: string
           state: string
         }[]
+      }
+      get_public_service_providers: {
+        Args: { _category?: string | null; _state?: string | null }
+        Returns: {
+          id: string
+          kind: string
+          name: string
+          categories: string[]
+          state: string
+          area: string
+          description: string | null
+          mobile_service: boolean
+          emergency: boolean
+          verified_business: boolean
+          years_experience: number | null
+          photo_url: string | null
+          joined_at: string
+        }[]
+      }
+      get_public_service_provider: {
+        Args: { _id: string }
+        Returns: {
+          id: string
+          kind: string
+          name: string
+          categories: string[]
+          description: string | null
+          state: string
+          area: string
+          address: string | null
+          landmark: string | null
+          phone: string
+          whatsapp: string | null
+          brands: string[]
+          opening_hours: string | null
+          years_experience: number | null
+          mobile_service: boolean
+          emergency: boolean
+          photo_urls: string[]
+          verified_business: boolean
+          joined_at: string
+        }[]
+      }
+      get_service_category_counts: {
+        Args: Record<PropertyKey, never>
+        Returns: { category: string; providers: number }[]
       }
       get_public_dealers: {
         Args: Record<PropertyKey, never>
